@@ -36,6 +36,3 @@ An interactive 3D web-based campus map built with **Three.js** that lets users e
 
 No installation, build tools, or local server required.
 
-1. Download or clone the repository.
-2. Open `index.html` in any modern web browser (Chrome, Edge, Firefox, or Safari).
-   > **Note:** An active internet connection is required
