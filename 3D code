@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Campus Map - Exterior & Interior</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        #hud {
+            position: absolute;
+            top: 16px;
+            left: 16px;
+            background: rgba(255, 255, 255, 0.94);
+            color: #1e293b;
+            padding: 14px 18px;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+            border-left: 5px solid #1d4ed8;
+            width: 280px;
+            z-index: 10;
+        }
+        #hud h2 { margin: 0 0 4px 0; font-size: 17px; color: #0f172a; }
+        #hud p { margin: 3px 0; font-size: 12.5px; color: #475569; }
+        #selected-info {
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid #e2e8f0;
+            font-weight: 600;
+            color: #1d4ed8;
+            font-size: 13.5px;
+        }
+        .btn {
+            margin-top: 10px;
+            padding: 8px 12px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 13px;
+            width: 100%;
+            transition: 0.2s;
+        }
+        .btn-primary { background: #1d4ed8; color: white; }
+        .btn-primary:hover { background: #1e40af; }
+        .btn-secondary { background: #334155; color: white; }
+        .btn-secondary:hover { background: #1e293b; }
+        #floor-controls {
+            display: none;
+            margin-top: 10px;
+            padding-top: 8px;
+            border-top: 1px solid #e2e8f0;
+        }
+        .floor-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+            margin-top: 6px;
+        }
+        .floor-btn {
+            padding: 6px;
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+            color: #334155;
+        }
+        .floor-btn.active {
+            background: #1d4ed8;
+            color: white;
+            border-color: #1d4ed8;
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body>
+
+    <div id="hud">
+        <h2 id="view-title">3D Campus Map</h2>
+        <p>Left Drag: Rotate | Scroll: Zoom | Right Drag: Pan</p>
+        <p id="hint-text">Click any Block (A–H) to inspect or enter</p>
+        <div id="selected-info">Selected: None</div>
+
+        <button id="enter-btn" class="btn btn-primary" style="display:none;">Enter Block Interior</button>
+
+        <div id="floor-controls">
+            <p style="font-weight:600; color:#0f172a;">Select Floor (1–6):</p>
+            <div class="floor-grid" id="floor-buttons"></div>
+            <button id="back-btn" class="btn btn-secondary">Back to Full Campus</button>
+        </div>
+    </div>
+
+    <script>
+        // 1. Scene, Camera, Renderer
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x93c5fd);
+        scene.fog = new THREE.Fog(0xbfdbfe, 120, 320);
+
+        const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 600);
+        camera.position.set(55, 55, 95);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.06;
+        controls.maxPolarAngle = Math.PI / 2 - 0.03;
+        controls.target.set(0, 4, 0);
+
+        // 2. Lighting
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0x4d7c0f, 0.8);
+        scene.add(hemiLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.0);
+        sunLight.position.set(70, 110, 60);
+        sunLight.castShadow = true;
+        sunLight.shadow.mapSize.width = 2048;
+        sunLight.shadow.mapSize.height = 2048;
+        const d = 110;
+        sunLight.shadow.camera.left = -d;
+        sunLight.shadow.camera.right = d;
+        sunLight.shadow.camera.top = d;
+        sunLight.shadow.camera.bottom = -d;
+        scene.add(sunLight);
+
+        // 3. Shared Materials
+        const matSandstone = new THREE.MeshStandardMaterial({ color: 0xdcc2a3, roughness: 0.85 });
+        const matSandalWall = new THREE.MeshStandardMaterial({ color: 0xf3e5d0, roughness: 0.8 });
+        const matGreyHighlight = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 });
+        const matCorridorFloor = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4 });
+        const matRoomFloor = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 });
+        const matWhiteFrame = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+        const matRoof = new THREE.MeshStandardMaterial({ color: 0x7c4a3a, roughness: 0.9 });
+        const matGlass = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.2, metalness: 0.6 });
+        const matWindowGlass = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.55 });
+        const matRoad = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
+        const matPath = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+        const matLawn = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.95 });
+        const matSolar = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.25, metalness: 0.5 });
+        const matBrownDoor = new THREE.MeshStandardMaterial({ color: 0x6b3e26, roughness: 0.65 });
+        const matWoodBench = new THREE.MeshStandardMaterial({ color: 0xc28b59, roughness: 0.6 });
+        const matMetalFrame = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+        const matGreenBoard = new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.7 });
+        const matLiftMetal = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.7, roughness: 0.3 });
+
+        // Master Groups for Switching Views
+        const campusGroup = new THREE.Group();
+        const interiorGroup = new THREE.Group();
+        interiorGroup.visible = false;
+        scene.add(campusGroup);
+        scene.add(interiorGroup);
+
+        const clickableExterior = [];
+        let clickableInterior = [];
+
+        // Helper: Floating Label
+        function createLabel(text, x, y, z, scaleX = 11, scaleY = 2.4) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 110;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fillRect(0, 0, 512, 110);
+            ctx.strokeStyle = '#60a5fa';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(3, 3, 506, 104);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 36px Segoe UI, Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 55);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+            sprite.position.set(x, y, z);
+            sprite.scale.set(scaleX, scaleY, 1);
+            return sprite;
+        }
+
+        // ==========================================
+        // PART A: EXTERIOR CAMPUS (YOUR LIKED LAYOUT)
+        // ==========================================
+        function buildExteriorCampus() {
+            const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(240, 220), matLawn);
+            baseGround.rotation.x = -Math.PI / 2;
+            baseGround.receiveShadow = true;
+            campusGroup.add(baseGround);
+
+            const mainHighway = new THREE.Mesh(new THREE.BoxGeometry(240, 0.2, 14), matRoad);
+            mainHighway.position.set(0, 0.1, 68);
+            campusGroup.add(mainHighway);
+
+            const centralAvenue = new THREE.Mesh(new THREE.BoxGeometry(10, 0.2, 130), matRoad);
+            centralAvenue.position.set(22, 0.1, 0);
+            campusGroup.add(centralAvenue);
+
+            const walkway1 = new THREE.Mesh(new THREE.BoxGeometry(75, 0.15, 4), matPath);
+            walkway1.position.set(-25, 0.08, 42);
+            campusGroup.add(walkway1);
+
+            const walkway2 = new THREE.Mesh(new THREE.BoxGeometry(4, 0.15, 95), matPath);
+            walkway2.position.set(-25, 0.08, 0);
+            campusGroup.add(walkway2);
+
+            function createAcademicBlock(code, name, info, x, z, w, h, d, floors, isEnterable = true) {
+                const group = new THREE.Group();
+                group.position.set(x, 0, z);
+
+                const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), matSandstone);
+                body.position.y = h / 2;
+                body.castShadow = true;
+                body.receiveShadow = true;
+                body.userData = { code, name, info, isEnterable };
+                group.add(body);
+                clickableExterior.push(body);
+
+                const roof = new THREE.Mesh(new THREE.BoxGeometry(w - 0.6, 0.4, d - 0.6), matRoof);
+                roof.position.y = h + 0.2;
+                group.add(roof);
+
+                // White Portal Frames
+                [-w / 2 + 2.2, w / 2 - 2.2].forEach(fx => {
+                    const leftCol = new THREE.Mesh(new THREE.BoxGeometry(0.9, h + 0.6, 0.9), matWhiteFrame);
+                    leftCol.position.set(fx - 1.5, (h + 0.6) / 2, d / 2 + 0.25);
+                    group.add(leftCol);
+
+                    const rightCol = new THREE.Mesh(new THREE.BoxGeometry(0.9, h + 0.6, 0.9), matWhiteFrame);
+                    rightCol.position.set(fx + 1.5, (h + 0.6) / 2, d / 2 + 0.25);
+                    group.add(rightCol);
+
+                    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.9, 0.9), matWhiteFrame);
+                    topBeam.position.set(fx, h + 0.2, d / 2 + 0.25);
+                    group.add(topBeam);
+                });
+
+                // Windows
+                const floorH = h / floors;
+                for (let f = 0; f < floors; f++) {
+                    for (let wx = -w / 2 + 2; wx <= w / 2 - 2; wx += 3.2) {
+                        const winFront = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.1, 0.2), matGlass);
+                        winFront.position.set(wx, f * floorH + floorH * 0.55, d / 2 + 0.05);
+                        group.add(winFront);
+
+                        const winBack = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.1, 0.2), matGlass);
+                        winBack.position.set(wx, f * floorH + floorH * 0.55, -d / 2 - 0.05);
+                        group.add(winBack);
+                    }
+                }
+
+                // Lift Shaft & Brown Gateways
+                const liftShaft = new THREE.Mesh(new THREE.BoxGeometry(0.4, h - 1, 2.6), matGlass);
+                liftShaft.position.set(w / 2 + 0.1, h / 2, 0);
+                group.add(liftShaft);
+
+                [-3.5, 0, 3.5].forEach(dx => {
+                    const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 2.4, 0.3), matBrownDoor);
+                    door.position.set(dx, 1.2, d / 2 + 0.1);
+                    group.add(door);
+                });
+
+                campusGroup.add(group);
+                campusGroup.add(createLabel(name, x, h + 3.2, z));
+            }
+
+            const blocks = [
+                { code: "A", name: "Block A", info: "6 Floors | Admin & Classrooms", x: -42, z: 26, w: 22, h: 16, d: 12 },
+                { code: "B", name: "Block B", info: "6 Floors | Classrooms & Labs", x: -8,  z: 26, w: 22, h: 16, d: 12 },
+                { code: "C", name: "Block C", info: "6 Floors | 12 Rooms/Floor | Lift", x: -42, z: 4,  w: 20, h: 16, d: 12 },
+                { code: "D", name: "Block D", info: "6 Floors | 12 Rooms/Floor | Lift", x: -8,  z: 4,  w: 20, h: 16, d: 12 },
+                { code: "E", name: "Block E", info: "6 Floors | CSE & AI Labs", x: -42, z: -18, w: 20, h: 16, d: 12 },
+                { code: "F", name: "Block F", info: "6 Floors | Library & Seminar", x: -8,  z: -18, w: 20, h: 16, d: 12 },
+                { code: "G", name: "Block G", info: "6 Floors | Workshops & Labs", x: -42, z: -40, w: 20, h: 16, d: 12 },
+                { code: "H", name: "Block H", info: "6 Floors | Research & Cabins", x: -8,  z: -40, w: 20, h: 16, d: 12 }
+            ];
+            blocks.forEach(b => createAcademicBlock(b.code, b.name, b.info, b.x, b.z, b.w, b.h, b.d, 6, true));
+
+            // Portico & Skybridges
+            const portico = new THREE.Mesh(new THREE.BoxGeometry(14, 5, 10), matWhiteFrame);
+            portico.position.set(-25, 2.5, 30);
+            campusGroup.add(portico);
+
+            function addBridge(x, z, length, rotateY = false) {
+                [5.5, 8.5].forEach(y => {
+                    const bridge = new THREE.Mesh(new THREE.BoxGeometry(length, 1.4, 2.6), matSandstone);
+                    bridge.position.set(x, y, z);
+                    if (rotateY) bridge.rotation.y = Math.PI / 2;
+                    campusGroup.add(bridge);
+                });
+            }
+            addBridge(-25, 26, 12);
+            addBridge(-25, 4, 14);
+            addBridge(-25, -18, 14);
+            addBridge(-42, 15, 10, true);
+            addBridge(-8, 15, 10, true);
+
+            // Auditorium Dome
+            const domeGeo = new THREE.SphereGeometry(20, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.48);
+            const auditorium = new THREE.Mesh(domeGeo, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.4 }));
+            auditorium.scale.set(1.25, 0.52, 0.95);
+            auditorium.position.set(56, 0, 22);
+            auditorium.userData = { name: "Main Auditorium", info: "Curved Dome | Events", isEnterable: false };
+            campusGroup.add(auditorium);
+            clickableExterior.push(auditorium);
+            campusGroup.add(createLabel("Auditorium", 56, 13, 22));
+
+            // Canteen & Common Restrooms
+            const canteen = new THREE.Mesh(new THREE.BoxGeometry(16, 5, 12), matSandstone);
+            canteen.position.set(-25, 2.5, -58);
+            canteen.userData = { name: "Campus Canteen", info: "Dining Hall", isEnterable: false };
+            campusGroup.add(canteen);
+            clickableExterior.push(canteen);
+            campusGroup.add(createLabel("Canteen", -25, 8, -58));
+
+            const commonRestroom = new THREE.Mesh(new THREE.BoxGeometry(6, 3.5, 5), matWhiteFrame);
+            commonRestroom.position.set(-4, 1.75, -58);
+            commonRestroom.userData = { name: "Common Restrooms", info: "Outside Academic Blocks", isEnterable: false };
+            campusGroup.add(commonRestroom);
+            clickableExterior.push(commonRestroom);
+
+            // Hostels
+            createAcademicBlock("BH", "Boys Hostel", "4 Floors | Courtyard Hostel", 48, -56, 26, 14, 14, 4, false);
+            createAcademicBlock("GH", "Girls Hostel", "4 Floors | Residential", 82, -56, 24, 14, 14, 4, false);
+
+            // Solar Parking
+            [-68].forEach(x => {
+                [12, 24].forEach(z => {
+                    const roof = new THREE.Mesh(new THREE.BoxGeometry(18, 0.4, 7), matSolar);
+                    roof.position.set(x, 3.4, z);
+                    roof.rotation.x = 0.15;
+                    roof.userData = { name: "Solar Parking", info: "Covered Parking Shed", isEnterable: false };
+                    campusGroup.add(roof);
+                    clickableExterior.push(roof);
+                });
+            });
+            campusGroup.add(createLabel("Solar Parking", -68, 6.5, 18));
+
+            // Trees
+            const treeCoords = [[-58,42],[-45,48],[-10,48],[6,48],[14,30],[14,10],[14,-10],[30,45],[40,48],[-60,-20],[-25,-4]];
+            treeCoords.forEach(c => {
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.45, 2.5), matBrownDoor);
+                trunk.position.set(c[0], 1.25, c[1]);
+                campusGroup.add(trunk);
+                const foliage = new THREE.Mesh(new THREE.DodecahedronGeometry(2.2, 1), new THREE.MeshStandardMaterial({ color: 0x15803d }));
+                foliage.position.set(c[0], 4, c[1]);
+                campusGroup.add(foliage);
+            });
+        }
+
+        // ==========================================
+        // PART B: DETAILED FLOOR INTERIOR BUILDER
+        // (Corridor, 12 Rooms, Benches, Doors, Windows, Lab, Lift)
+        // ==========================================
+        function buildFloorInterior(blockCode, floorNum) {
+            // Clear previous interior
+            while (interiorGroup.children.length > 0) {
+                interiorGroup.remove(interiorGroup.children[0]);
+            }
+            clickableInterior = [];
+
+            const floorW = 66; // 6 rooms x 10 + lift area
+            const floorD = 26; // Top rooms (10) + Corridor (6) + Bottom rooms (10)
+            const wallH = 3.4;
+
+            // Main Floor Slab
+            const baseSlab = new THREE.Mesh(new THREE.BoxGeometry(floorW + 2, 0.4, floorD + 2), matGreyHighlight);
+            baseSlab.position.set(0, -0.2, 0);
+            baseSlab.receiveShadow = true;
+            interiorGroup.add(baseSlab);
+
+            // Central Long Corridor Floor
+            const corridor = new THREE.Mesh(new THREE.BoxGeometry(floorW, 0.08, 6), matCorridorFloor);
+            corridor.position.set(0, 0.04, 0);
+            corridor.receiveShadow = true;
+            interiorGroup.add(corridor);
+
+            // Corridor Grey Border Strips
+            [-2.8, 2.8].forEach(z => {
+                const strip = new THREE.Mesh(new THREE.BoxGeometry(floorW, 0.09, 0.3), matGreyHighlight);
+                strip.position.set(0, 0.045, z);
+                interiorGroup.add(strip);
+            });
+
+            // Helper: Build Wooden Bench + Desk
+            function addBench(parent, x, z) {
+                const deskTop = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.1, 0.6), matWoodBench);
+                deskTop.position.set(x, 0.85, z);
+                parent.add(deskTop);
+
+                const seat = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.08, 0.4), matWoodBench);
+                seat.position.set(x, 0.48, z + 0.45);
+                parent.add(seat);
+
+                const legs = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.8, 0.9), matMetalFrame);
+                legs.position.set(x, 0.4, z + 0.15);
+                parent.add(legs);
+            }
+
+            // Helper: Build Computer Lab Desk
+            function addComputerDesk(parent, x, z) {
+                const table = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 0.8), matWoodBench);
+                table.position.set(x, 0.8, z);
+                parent.add(table);
+
+                [-0.55, 0.55].forEach(mx => {
+                    const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.45, 0.08), matMetalFrame);
+                    monitor.position.set(x + mx, 1.12, z - 0.1);
+                    parent.add(monitor);
+                });
+            }
+
+            // Create 12 Rooms (6 on North side, 6 on South side)
+            const roomTypes = [
+                "Classroom", "Classroom", "Computer Lab", "Classroom", "Admin Cabin", "Restroom",
+                "Classroom", "Classroom", "Classroom", "AI Lab", "Classroom", "Classroom"
+            ];
+
+            for (let i = 0; i < 12; i++) {
+                const isNorth = i < 6;
+                const col = i % 6;
+                const rx = -25 + col * 9.5;
+                const rz = isNorth ? -8 : 8;
+                const rW = 9.2;
+                const rD = 9.8;
+                const roomType = roomTypes[i];
+                const roomId = `${blockCode}-${floorNum}${String(i + 1).padStart(2, '0')}`;
+
+                const roomGrp = new THREE.Group();
+                roomGrp.position.set(rx, 0, rz);
+
+                // Room Floor (Clickable)
+                const rFloor = new THREE.Mesh(new THREE.BoxGeometry(rW - 0.2, 0.06, rD - 0.2), matRoomFloor);
+                rFloor.position.y = 0.03;
+                rFloor.userData = { name: `${roomId} (${roomType})`, info: `Block ${blockCode} | Floor ${floorNum}` };
+                roomGrp.add(rFloor);
+                clickableInterior.push(rFloor);
+
+                // Side Partition Walls (Sandalwood color + Grey base)
+                [-rW / 2, rW / 2].forEach(wx => {
+                    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.2, wallH, rD), matSandalWall);
+                    wall.position.set(wx, wallH / 2, 0);
+                    roomGrp.add(wall);
+                });
+
+                // Outer Back Wall with 2 Windows
+                const backZ = isNorth ? -rD / 2 : rD / 2;
+                const backWallBottom = new THREE.Mesh(new THREE.BoxGeometry(rW, 1.1, 0.22), matSandalWall);
+                backWallBottom.position.set(0, 0.55, backZ);
+                roomGrp.add(backWallBottom);
+
+                const backWallTop = new THREE.Mesh(new THREE.BoxGeometry(rW, 0.9, 0.22), matSandalWall);
+                backWallTop.position.set(0, wallH - 0.45, backZ);
+                roomGrp.add(backWallTop);
+
+                // 2 Glass Windows on Back Wall
+                [-2.2, 2.2].forEach(winX => {
+                    const winGlass = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 0.1), matWindowGlass);
+                    winGlass.position.set(winX, 1.8, backZ);
+                    roomGrp.add(winGlass);
+                });
+
+                // Corridor-Facing Front Wall + Brown Door
+                const frontZ = isNorth ? rD / 2 : -rD / 2;
+                const frontLeft = new THREE.Mesh(new THREE.BoxGeometry(rW - 2.4, wallH, 0.2), matSandalWall);
+                frontLeft.position.set(-1.1, wallH / 2, frontZ);
+                roomGrp.add(frontLeft);
+
+                // Brown Door
+                const door = new THREE.Mesh(new THREE.BoxGeometry(1.5, 2.4, 0.18), matBrownDoor);
+                door.position.set(rW / 2 - 1.2, 1.2, frontZ);
+                roomGrp.add(door);
+
+                // Interior Furniture based on Room Type
+                if (roomType === "Classroom") {
+                    // Green Board on Side Wall
+                    const board = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 4.5), matGreenBoard);
+                    board.position.set(-rW / 2 + 0.18, 1.9, 0);
+                    roomGrp.add(board);
+
+                    // 2 Columns x 3 Rows of Benches
+                    [-1.2, 1.6].forEach(bx => {
+                        [-2.2, 0, 2.2].forEach(bz => {
+                            addBench(roomGrp, bx, bz);
+                        });
+                    });
+                } else if (roomType.includes("Lab")) {
+                    // Computer Lab Desks
+                    [-2.0, 1.2].forEach(bx => {
+                        [-2.2, 0.2, 2.4].forEach(bz => {
+                            addComputerDesk(roomGrp, bx, bz);
+                        });
+                    });
+                } else if (roomType === "Admin Cabin") {
+                    const desk = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.9, 1.4), matBrownDoor);
+                    desk.position.set(0, 0.45, 0);
+                    roomGrp.add(desk);
+                }
+
+                interiorGroup.add(roomGrp);
+                interiorGroup.add(createLabel(`${roomId} ${roomType}`, rx, wallH + 1.2, rz, 6.2, 1.3));
+            }
+
+            // Lift Lobby & Staircase on Right Side of Corridor
+            const liftBox = new THREE.Mesh(new THREE.BoxGeometry(4.5, wallH, 5), matLiftMetal);
+            liftBox.position.set(30, wallH / 2, 0);
+            liftBox.userData = { name: `Lift Lobby (Block ${blockCode})`, info: `Floor ${floorNum} Access` };
+            interiorGroup.add(liftBox);
+            clickableInterior.push(liftBox);
+            interiorGroup.add(createLabel("LIFT", 30, wallH + 1.2, 0, 4.5, 1.2));
+        }
+
+        buildExteriorCampus();
+
+        // ==========================================
+        // PART C: UI & VIEW SWITCHING LOGIC
+        // ==========================================
+        let currentMode = 'campus';
+        let selectedBlock = null;
+        let currentFloor = 1;
+
+        const viewTitle = document.getElementById('view-title');
+        const hintText = document.getElementById('hint-text');
+        const infoEl = document.getElementById('selected-info');
+        const enterBtn = document.getElementById('enter-btn');
+        const floorControls = document.getElementById('floor-controls');
+        const floorButtonsDiv = document.getElementById('floor-buttons');
+        const backBtn = document.getElementById('back-btn');
+
+        // Create Floor 1-6 buttons
+        for (let f = 1; f <= 6; f++) {
+            const btn = document.createElement('button');
+            btn.className = 'floor-btn' + (f === 1 ? ' active' : '');
+            btn.textContent = `Floor ${f}`;
+            btn.onclick = () => {
+                currentFloor = f;
+                document.querySelectorAll('.floor-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                buildFloorInterior(selectedBlock.code, currentFloor);
+                viewTitle.textContent = `Block ${selectedBlock.code} — Floor ${currentFloor}`;
+            };
+            floorButtonsDiv.appendChild(btn);
+        }
+
+        enterBtn.onclick = () => {
+            if (!selectedBlock) return;
+            currentMode = 'interior';
+            currentFloor = 1;
+            campusGroup.visible = false;
+            interiorGroup.visible = true;
+            scene.background = new THREE.Color(0x1e293b);
+            scene.fog = null;
+
+            buildFloorInterior(selectedBlock.code, currentFloor);
+            camera.position.set(0, 34, 32);
+            controls.target.set(0, 0, 0);
+
+            viewTitle.textContent = `Block ${selectedBlock.code} — Floor 1`;
+            hintText.textContent = 'Click any room to see details | Zoom in to see benches & doors';
+            infoEl.textContent = 'Inside Corridor & Rooms';
+            enterBtn.style.display = 'none';
+            floorControls.style.display = 'block';
+            document.querySelectorAll('.floor-btn').forEach((b, idx) => b.classList.toggle('active', idx === 0));
+        };
+
+        backBtn.onclick = () => {
+            currentMode = 'campus';
+            campusGroup.visible = true;
+            interiorGroup.visible = false;
+            scene.background = new THREE.Color(0x93c5fd);
+            scene.fog = new THREE.Fog(0xbfdbfe, 120, 320);
+
+            camera.position.set(55, 55, 95);
+            controls.target.set(0, 4, 0);
+
+            viewTitle.textContent = '3D Campus Map';
+            hintText.textContent = 'Click any Block (A–H) to inspect or enter';
+            infoEl.textContent = 'Selected: None';
+            floorControls.style.display = 'none';
+            enterBtn.style.display = 'none';
+        };
+
+        // Raycaster Click Handling
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        window.addEventListener('click', (e) => {
+            if (e.target.closest('#hud')) return;
+
+            mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(mouse, camera);
+
+            if (currentMode === 'campus') {
+                const hits = raycaster.intersectObjects(clickableExterior);
+                if (hits.length > 0) {
+                    const data = hits[0].object.userData;
+                    infoEl.textContent = `${data.name} — ${data.info}`;
+                    if (data.isEnterable) {
+                        selectedBlock = data;
+                        enterBtn.style.display = 'block';
+                        enterBtn.textContent = `Enter ${data.name} Interior`;
+                    } else {
+                        enterBtn.style.display = 'none';
+                    }
+                }
+            } else {
+                const hits = raycaster.intersectObjects(clickableInterior);
+                if (hits.length > 0) {
+                    const data = hits[0].object.userData;
+                    infoEl.textContent = `${data.name} (${data.info})`;
+                }
+            }
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
